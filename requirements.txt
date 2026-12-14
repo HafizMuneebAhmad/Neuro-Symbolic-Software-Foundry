@@ -1,0 +1,8 @@
+langgraph
+langchain
+langchain-openai
+pydantic>=2.0
+python-dotenv
+z3-solver
+pytest
+hypothesis
