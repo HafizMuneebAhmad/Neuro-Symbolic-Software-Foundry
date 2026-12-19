@@ -42,6 +42,23 @@ from foundry.agents.code_artifact_collector import (
     CodeArtifactCollector
 )
 
+from foundry.agents.verifier_task_factory import (
+    VerifierTaskFactory
+)
+
+from foundry.graph.verification_report_synchronizer import (
+    VerificationReportStateSynchronizer
+)
+
+from foundry.schemas.verification_report import (
+    VerificationStatus
+)
+from foundry.graph.state_validator import FoundryStateValidator
+from foundry.core.verification_failure_handler import (
+    VerificationFailureHandler
+)
+
+
 
 class FoundryOrchestrator:
 
@@ -109,6 +126,7 @@ class FoundryOrchestrator:
             state,
             {"tasks": updates}
         )
+        
     def propagate_blocked_tasks(
         self,
         state: FoundryState
@@ -186,6 +204,7 @@ class FoundryOrchestrator:
             }
             for task in state.get("tasks", {}).values()
         )
+        
     async def run_tasks(
         self,
         state: FoundryState
@@ -442,4 +461,76 @@ class FoundryOrchestrator:
         )
 
         return StateTransaction.apply(current, updates)
-            
+    
+    async def run_verification(
+        self,
+        state: FoundryState
+    ) -> FoundryState:
+
+        FoundryStateValidator.validate(state)
+
+        verifier_task = VerifierTaskFactory.create(
+            state
+        )
+
+        current = self.submit_tasks(
+            state,
+            [verifier_task]
+        )
+
+        current = await self.run_tasks(
+            current
+        )
+
+        if (
+            current["workflow_status"]
+            == WorkflowStatus.FAILED
+        ):
+            return current
+
+        try:
+
+            current = (
+                VerificationReportStateSynchronizer.synchronize(
+                    current,
+                    verifier_task.task_id
+                )
+            )
+
+        except Exception as exc:
+
+            return self.fail_workflow(
+                current,
+                (
+                    "Verification report synchronization "
+                    f"failed: {exc}"
+                )
+            )
+
+        report = next(
+            report
+            for report in current[
+                "verification_reports"
+            ].values()
+            if report.task_id == verifier_task.task_id
+        )
+
+        if report.status != VerificationStatus.PROVEN:
+
+            return self.fail_workflow(
+                current,
+                VerificationFailureHandler.build_reason(
+                report
+                )
+            )
+   
+
+        updates = self.state_manager.transition_stage(
+            current,
+            WorkflowStage.SECURITY_AUDIT
+        )
+
+        return StateTransaction.apply(
+            current,
+            updates
+        )
