@@ -58,6 +58,23 @@ from foundry.core.verification_failure_handler import (
     VerificationFailureHandler
 )
 
+from asyncio import to_thread
+
+from foundry.agents.security_auditor_agent import SecurityAuditorAgent
+from foundry.agents.security_auditor_task_factory import SecurityAuditorTaskFactory
+from foundry.graph.security_audit_report_synchronizer import (
+    SecurityAuditReportSynchronizer,
+)
+from foundry.graph.state import FoundryState
+from foundry.graph.state_transaction import StateTransaction
+from foundry.graph.workflow import WorkflowStage, WorkflowStatus
+from foundry.schemas.agent_result import AgentResultStatus
+from foundry.schemas.agent_task import AgentRole
+from foundry.schemas.security_audit_report import (
+    SecurityAuditReport,
+    SecurityAuditStatus,
+)
+
 
 
 class FoundryOrchestrator:
@@ -533,4 +550,65 @@ class FoundryOrchestrator:
         return StateTransaction.apply(
             current,
             updates
+        )
+    async def run_security_audit(self, state: FoundryState) -> FoundryState:
+        task = SecurityAuditorTaskFactory.create(state)
+
+        if not self.registry.contains(AgentRole.SECURITY_AUDITOR):
+            self.registry.register(SecurityAuditorAgent())
+
+        auditor = self.router.route_task(task)
+        if not isinstance(auditor, SecurityAuditorAgent):
+            raise TypeError("Expected SecurityAuditorAgent for the security audit.")
+
+        submitted = self.submit_tasks(state, [task])
+        executed = await self.run_tasks(submitted)
+
+        if executed["workflow_status"] == WorkflowStatus.FAILED:
+            return executed
+
+        try:
+            audited = await to_thread(
+                SecurityAuditReportSynchronizer.synchronize,
+                executed,
+                task.task_id,
+                auditor.engine,
+            )
+
+            result, = (
+                item
+                for item in audited["agent_results"].values()
+                if item.task_id == task.task_id
+                and item.agent == AgentRole.SECURITY_AUDITOR
+                and item.status == AgentResultStatus.SUCCESS
+            )
+
+            report = SecurityAuditReport.model_validate(
+                result.output_data["security_audit_report"]
+            )
+
+        except (ValueError, KeyError, TypeError, RuntimeError) as exc:
+            return self.fail_workflow(
+                executed,
+                f"Security audit report validation failed ({type(exc).__name__}).",
+            )
+
+        if report.status == SecurityAuditStatus.BLOCKED:
+            return self.fail_workflow(
+                audited,
+                f"Security audit blocked. Review report {report.report_id}.",
+            )
+
+        return StateTransaction.apply_batch(
+            audited,
+            [
+                self.state_manager.transition_stage(
+                    audited,
+                    WorkflowStage.HUMAN_REVIEW,
+                ),
+                self.state_manager.transition_status(
+                    audited,
+                    WorkflowStatus.WAITING_FOR_APPROVAL,
+                ),
+            ],
         )
