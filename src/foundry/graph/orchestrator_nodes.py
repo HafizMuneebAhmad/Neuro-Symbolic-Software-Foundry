@@ -1,7 +1,7 @@
 from foundry.core.orchestrator import FoundryOrchestrator
 
 from foundry.graph.state import FoundryState
-from foundry.graph.workflow import WorkflowStatus
+from foundry.graph.workflow import WorkflowStatus, WorkflowStage
 from foundry.graph.state_validator import FoundryStateValidator
 
 
@@ -79,3 +79,66 @@ class OrchestratorNodes:
             return "failed"
 
         return "success"
+    
+    def initialize(self, state: FoundryState) -> dict:
+
+        FoundryStateValidator.validate(state)
+
+        if (
+            state["current_stage"] != WorkflowStage.INITIALIZATION.value
+            or state["workflow_status"] != WorkflowStatus.INITIALIZED.value
+        ):
+            raise ValueError("Workflow is not in initialization state")
+
+        updated_state = self.orchestrator.initialize(
+            state["requirement"]
+        )
+
+        return self.calculate_updates(state, updated_state)
+    
+    async def run_architecture(self, state: FoundryState) -> dict:
+
+        updated_state = await self.orchestrator.run_architecture(state)
+
+        return self.calculate_updates(state, updated_state)
+    
+    async def run_formal_specification(
+        self,
+        state: FoundryState
+    ) -> dict:
+
+        updated_state = await self.orchestrator.run_formal_specification(state)
+
+        return self.calculate_updates(state, updated_state)
+    
+    async def run_coding(self, state: FoundryState) -> dict:
+
+        updated_state = await self.orchestrator.run_coding(state)
+
+        return self.calculate_updates(state, updated_state)
+    
+    async def run_verification(self, state: FoundryState) -> dict:
+
+        updated_state = await self.orchestrator.run_verification(state)
+
+        return self.calculate_updates(state, updated_state)
+    
+    async def run_security_audit(self, state: FoundryState) -> dict:
+
+        updated_state = await self.orchestrator.run_security_audit(state)
+
+        return self.calculate_updates(state, updated_state)
+    
+    def human_review(self, state: FoundryState) -> dict:
+
+        if (
+            state["current_stage"] != WorkflowStage.HUMAN_REVIEW.value
+            or state["workflow_status"] != WorkflowStatus.WAITING_FOR_APPROVAL.value
+        ):
+            raise ValueError("Workflow is not ready for human review")
+
+        self.validate_state(state)
+
+        return {}
+    
+    
