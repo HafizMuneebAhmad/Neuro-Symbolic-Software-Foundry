@@ -1,50 +1,37 @@
-from langgraph.graph import StateGraph, START, END
+from langgraph.graph import END, START, StateGraph
 
 from foundry.core.orchestrator import FoundryOrchestrator
 from foundry.graph.orchestrator_nodes import OrchestratorNodes
+from foundry.graph.sandbox_execution_node import SandboxExecutionNode
 from foundry.graph.state import FoundryState
 from foundry.graph.workflow import WorkflowStage
+from foundry.sandbox.execution_service import SandboxExecutionService
 
 
 class FoundryWorkflowGraph:
-
-    def __init__(self, orchestrator: FoundryOrchestrator):
-
+    def __init__(
+        self,
+        orchestrator: FoundryOrchestrator,
+        sandbox_service: SandboxExecutionService,
+    ) -> None:
         self.nodes = OrchestratorNodes(orchestrator)
+        self._sandbox_node = SandboxExecutionNode(sandbox_service)
 
     def build(self):
-
         graph = StateGraph(FoundryState)
 
         stages = [
-            (
-                WorkflowStage.INITIALIZATION.value,
-                self.nodes.initialize
-            ),
-            (
-                WorkflowStage.ARCHITECTURE.value,
-                self.nodes.run_architecture
-            ),
+            (WorkflowStage.INITIALIZATION.value, self.nodes.initialize),
+            (WorkflowStage.ARCHITECTURE.value, self.nodes.run_architecture),
             (
                 WorkflowStage.FORMAL_SPECIFICATION.value,
-                self.nodes.run_formal_specification
+                self.nodes.run_formal_specification,
             ),
-            (
-                WorkflowStage.CODING.value,
-                self.nodes.run_coding
-            ),
-            (
-                WorkflowStage.VERIFICATION.value,
-                self.nodes.run_verification
-            ),
-            (
-                WorkflowStage.SECURITY_AUDIT.value,
-                self.nodes.run_security_audit
-            ),
-            (
-                WorkflowStage.HUMAN_REVIEW.value,
-                self.nodes.human_review
-            )
+            (WorkflowStage.CODING.value, self.nodes.run_coding),
+            (WorkflowStage.VERIFICATION.value, self.nodes.run_verification),
+            (WorkflowStage.SECURITY_AUDIT.value, self.nodes.run_security_audit),
+            ("sandbox_execution", self._sandbox_node.run),
+            (WorkflowStage.HUMAN_REVIEW.value, self.nodes.human_review),
         ]
 
         for name, node in stages:
@@ -53,14 +40,10 @@ class FoundryWorkflowGraph:
         graph.add_edge(START, stages[0][0])
 
         for (source, _), (target, _) in zip(stages, stages[1:]):
-
             graph.add_conditional_edges(
                 source,
                 self.nodes.route_execution,
-                {
-                    "success": target,
-                    "failed": END
-                }
+                {"success": target, "failed": END},
             )
 
         graph.add_edge(stages[-1][0], END)

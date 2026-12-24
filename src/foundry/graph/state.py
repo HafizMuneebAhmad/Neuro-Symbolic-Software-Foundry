@@ -9,6 +9,8 @@ from foundry.schemas.agent_task import AgentTask
 from foundry.schemas.agent_result import AgentResult
 from foundry.schemas.verification_report import VerificationReport
 
+from foundry.schemas.sandbox_execution import SandboxExecutionReport
+
 def merge_records(
     existing: dict[str, Any],
     updates: dict[str, Any]
@@ -46,6 +48,11 @@ class FoundryState(TypedDict, total=False):
     verification_reports: Annotated[
         dict[str, VerificationReport],
         merge_records
+    ]
+    
+    sandbox_reports: Annotated[
+    dict[str, SandboxExecutionReport],
+    merge_records,
     ]
 
     # Workflow control

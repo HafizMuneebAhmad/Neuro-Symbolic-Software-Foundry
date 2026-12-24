@@ -6,13 +6,17 @@ from foundry.graph.state import FoundryState
 from foundry.graph.state_factory import FoundryStateFactory
 from foundry.graph.state_validator import FoundryStateValidator
 from foundry.schemas.requirements import RequirementInput
+from foundry.sandbox.execution_service import SandboxExecutionService
 
 
 class FoundryWorkflowRunner:
 
-    def __init__(self, orchestrator: FoundryOrchestrator):
+    def __init__(self, 
+                orchestrator: FoundryOrchestrator,
+                sandbox_service: SandboxExecutionService) -> None:
 
-        self.graph = FoundryWorkflowGraph(orchestrator).build()
+        self.graph = FoundryWorkflowGraph(orchestrator=orchestrator,
+                                        sandbox_service=sandbox_service).build() 
 
     async def run(
         self,

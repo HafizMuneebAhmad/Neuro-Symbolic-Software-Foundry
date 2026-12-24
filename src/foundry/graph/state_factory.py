@@ -31,5 +31,7 @@ class FoundryStateFactory:
 
             errors=[],
 
-            human_approved=None
+            human_approved=None,
+            
+            sandbox_reports={}
         )

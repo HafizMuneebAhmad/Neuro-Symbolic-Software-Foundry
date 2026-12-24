@@ -19,7 +19,8 @@ class StateTransaction:
     DICTIONARY_FIELDS = frozenset({
         "tasks",
         "agent_results",
-        "verification_reports"
+        "verification_reports",
+        "sandbox_reports"
     })
 
     LIST_FIELDS = frozenset({
