@@ -15,6 +15,7 @@ class FoundryWorkflowRunner:
                 orchestrator: FoundryOrchestrator,
                 sandbox_service: SandboxExecutionService) -> None:
 
+        self._repair_budget = orchestrator.repair_policy.max_repair_attempts
         self.graph = FoundryWorkflowGraph(orchestrator=orchestrator,
                                         sandbox_service=sandbox_service).build() 
 
@@ -27,7 +28,11 @@ class FoundryWorkflowRunner:
             requirement
         )
 
-        result = await self.graph.ainvoke(initial_state)
+        # A security repair revisits coding, verification, and audit.
+        result = await self.graph.ainvoke(
+            initial_state,
+            config={"recursion_limit": max(25, 10 + 3 * self._repair_budget)},
+        )
 
         final_state = cast(FoundryState, result)
 

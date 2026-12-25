@@ -40,11 +40,12 @@ class FoundryWorkflowGraph:
         graph.add_edge(START, stages[0][0])
 
         for (source, _), (target, _) in zip(stages, stages[1:]):
-            graph.add_conditional_edges(
-                source,
-                self.nodes.route_execution,
-                {"success": target, "failed": END},
-            )
+            routes = {"success": target, "failed": END}
+            selector = self.nodes.route_execution
+            if source in (WorkflowStage.VERIFICATION.value, WorkflowStage.SECURITY_AUDIT.value):
+                routes["repair"] = WorkflowStage.CODING.value
+                selector = self.nodes.route_after_check
+            graph.add_conditional_edges(source, selector, routes)
 
         graph.add_edge(stages[-1][0], END)
 

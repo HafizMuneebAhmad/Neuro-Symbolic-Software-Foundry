@@ -4,6 +4,11 @@ from foundry.schemas.agent_result import AgentResultStatus
 from foundry.schemas.code_artifact import ModuleCodeArtifact
 
 
+from foundry.core.artifact_lineage_tracker import ArtifactLineageTracker
+from foundry.agents.repaired_artifact_validator import RepairedArtifactValidator
+from foundry.schemas.agent_task import AgentTask
+
+
 class DependencyContextResolver:
 
     @classmethod
@@ -46,12 +51,48 @@ class DependencyContextResolver:
             )
         ]
 
-        if len(tasks) != 1:
+        roots = [task for task in tasks if "repair_context" not in task.input_data]
+        if len(roots) != 1:
             raise ValueError(
                 f"Expected exactly one coder task for: {module_name}"
             )
 
-        task = tasks[0]
+        task = roots[0]
+        artifact = DependencyContextResolver._read_result(state, task, module_name)
+        if len(tasks) == 1:
+            return artifact
+
+        module = next(m for m in state["architecture"].modules if m.name == module_name)
+        children = {}
+        for child in tasks:
+            if child is task:
+                continue
+            if child.parent_task_id in children:
+                raise ValueError(f"Ambiguous repair lineage for: {module_name}")
+            children[child.parent_task_id] = child
+
+        previous = None
+        seen = {artifact.artifact_id}
+        while task.task_id in children:
+            task = children.pop(task.task_id)
+            context = task.input_data["repair_context"]
+            if context["parent_artifact"] != artifact.model_dump(mode="json"):
+                raise ValueError("Repair parent differs from its stored artifact")
+            artifact = DependencyContextResolver._read_result(state, task, module_name)
+            if artifact.artifact_id in seen:
+                raise ValueError("Repeated artifact ID in repair lineage")
+            seen.add(artifact.artifact_id)
+            previous = ArtifactLineageTracker.record(task, artifact, previous)
+            RepairedArtifactValidator.validate(
+                previous, artifact, module, state["requirement"].target_language
+            )
+
+        if children:
+            raise ValueError(f"Disconnected repair lineage for: {module_name}")
+        return artifact
+
+    @staticmethod
+    def _read_result(state: FoundryState, task: AgentTask, module_name: str) -> ModuleCodeArtifact:
 
         if task.status != TaskStatus.COMPLETED:
             raise ValueError(

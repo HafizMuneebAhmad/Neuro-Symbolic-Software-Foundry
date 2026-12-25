@@ -1,5 +1,7 @@
 from copy import deepcopy
 
+from foundry.agents.code_artifact_collector import CodeArtifactCollector
+
 from foundry.graph.state import FoundryState
 from foundry.graph.state_validator import FoundryStateValidator
 from foundry.graph.workflow import WorkflowStage, WorkflowStatus
@@ -24,6 +26,12 @@ class SecurityAuditorTaskFactory:
         cls.validate_state(state)
 
         verifier_task = cls.resolve_verifier_task(state)
+        if any(
+            task.assigned_to == AgentRole.SECURITY_AUDITOR
+            and verifier_task.task_id in task.dependencies
+            for task in state["tasks"].values()
+        ):
+            raise ValueError("Security auditor task already exists.")
         report = cls.resolve_verification_report(
             state,
             verifier_task,
@@ -68,18 +76,17 @@ class SecurityAuditorTaskFactory:
             raise ValueError("Running workflow required.")
 
         for task in state["tasks"].values():
-            if task.assigned_to == AgentRole.SECURITY_AUDITOR:
-                raise ValueError("Security auditor task already exists.")
-
             if task.status != TaskStatus.COMPLETED:
                 raise ValueError("All previous tasks must be completed.")
 
     @staticmethod
     def resolve_verifier_task(state: FoundryState) -> AgentTask:
+        snapshot = [a.model_dump(mode="json") for a in CodeArtifactCollector.collect(state)]
         tasks = [
             task
             for task in state["tasks"].values()
             if task.assigned_to == AgentRole.VERIFIER
+            and task.input_data.get("code_artifacts") == snapshot
         ]
 
         if len(tasks) != 1:

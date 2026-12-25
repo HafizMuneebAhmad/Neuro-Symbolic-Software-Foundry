@@ -50,9 +50,6 @@ from foundry.graph.verification_report_synchronizer import (
     VerificationReportStateSynchronizer
 )
 
-from foundry.schemas.verification_report import (
-    VerificationStatus
-)
 from foundry.graph.state_validator import FoundryStateValidator
 from foundry.core.verification_failure_handler import (
     VerificationFailureHandler
@@ -70,11 +67,17 @@ from foundry.graph.state_transaction import StateTransaction
 from foundry.graph.workflow import WorkflowStage, WorkflowStatus
 from foundry.schemas.agent_result import AgentResultStatus
 from foundry.schemas.agent_task import AgentRole
-from foundry.schemas.security_audit_report import (
-    SecurityAuditReport,
-    SecurityAuditStatus,
-)
+from foundry.schemas.security_audit_report import SecurityAuditReport
 
+
+
+from foundry.core.repair_attempt_policy import RepairAttemptPolicy
+from foundry.core.repair_context_aggregator import RepairContextAggregator
+from foundry.core.repair_planner import RepairPlanner
+from foundry.graph.security_audit_route import SecurityAuditRouter
+from foundry.graph.verification_route import VerificationRouter
+from foundry.schemas.repair_loop import RepairFeedback
+from foundry.schemas.verification_property import VerificationPlan
 
 
 class FoundryOrchestrator:
@@ -82,10 +85,13 @@ class FoundryOrchestrator:
     def __init__(
         self,
         registry: AgentRegistry,
-        config: OrchestratorConfig | None = None
+        config: OrchestratorConfig | None = None,
+        *,
+        repair_policy: RepairAttemptPolicy | None = None
     ):
 
         self.registry = registry
+        self.repair_policy = repair_policy or RepairAttemptPolicy()
 
         self.config = (
             config or OrchestratorConfigFactory.create_default()
@@ -403,7 +409,29 @@ class FoundryOrchestrator:
         if specification is None:
             raise ValueError("Formal specification is missing")
 
-        if self.has_unfinished_tasks(state):
+        unfinished = [
+            task for task in state["tasks"].values()
+            if task.status in (TaskStatus.PENDING, TaskStatus.RUNNING)
+        ]
+        if len(unfinished) == 1:
+            task = unfinished[0]
+            if (
+                task.status == TaskStatus.PENDING
+                and task.assigned_to == AgentRole.CODER
+                and "repair_context" in task.input_data
+            ):
+                current = await self.run_tasks(state)
+                if current["workflow_status"] == WorkflowStatus.FAILED:
+                    return current
+                try:
+                    CodeArtifactCollector.build(current)
+                except (ValueError, TypeError, KeyError) as exc:
+                    return self.fail_workflow(current, f"Repair validation failed: {exc}")
+                return StateTransaction.apply(
+                    current, self.state_manager.transition_stage(current, WorkflowStage.VERIFICATION)
+                )
+
+        if unfinished:
             raise ValueError("Existing unfinished tasks")
 
         if any(
@@ -532,7 +560,16 @@ class FoundryOrchestrator:
             if report.task_id == verifier_task.task_id
         )
 
-        if report.status != VerificationStatus.PROVEN:
+        route = VerificationRouter.select(report)
+        if route == "repair":
+            try:
+                result = VerificationReportStateSynchronizer.resolve_result(current, verifier_task.task_id)
+                plan = VerificationPlan.model_validate(result.output_data["verification_plan"])
+                feedback = RepairContextAggregator.collect(verification=(report, plan))
+            except (ValueError, KeyError, TypeError) as exc:
+                return self.fail_workflow(current, f"Invalid verification feedback: {exc}")
+            return self.queue_repair(current, feedback)
+        if route == "failed":
 
             return self.fail_workflow(
                 current,
@@ -593,11 +630,9 @@ class FoundryOrchestrator:
                 f"Security audit report validation failed ({type(exc).__name__}).",
             )
 
-        if report.status == SecurityAuditStatus.BLOCKED:
-            return self.fail_workflow(
-                audited,
-                f"Security audit blocked. Review report {report.report_id}.",
-            )
+        if SecurityAuditRouter.select(report) == "repair":
+            feedback = RepairContextAggregator.collect(security_report=report)
+            return self.queue_repair(audited, feedback)
 
         return StateTransaction.apply_batch(
             audited,
@@ -612,3 +647,13 @@ class FoundryOrchestrator:
                 ),
             ],
         )
+
+    def queue_repair(self, state: FoundryState, feedback: list[RepairFeedback]) -> FoundryState:
+        try:
+            task = RepairPlanner.create(state, feedback, self.repair_policy)
+            submitted = self.submit_tasks(state, [task])
+            return StateTransaction.apply(
+                submitted, self.state_manager.transition_stage(submitted, WorkflowStage.CODING)
+            )
+        except (ValueError, TypeError, KeyError) as exc:
+            return self.fail_workflow(state, f"Cannot schedule repair: {exc}")

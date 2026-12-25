@@ -78,13 +78,11 @@ class VerifierTaskFactory:
                 "All prerequisite tasks must be completed."
             )
 
-        if any(
-            task.assigned_to == AgentRole.VERIFIER
-            for task in state["tasks"].values()
-        ):
-            raise ValueError(
-                "Verifier task already exists."
-            )
+        previous = [t for t in state["tasks"].values() if t.assigned_to == AgentRole.VERIFIER]
+        if previous:
+            snapshot = [a.model_dump(mode="json") for a in CodeArtifactCollector.collect(state)]
+            if any(t.input_data.get("code_artifacts") == snapshot for t in previous):
+                raise ValueError("Verifier task already exists.")
 
     @staticmethod
     def resolve_formal_specifier_task(

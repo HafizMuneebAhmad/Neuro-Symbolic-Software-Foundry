@@ -80,6 +80,14 @@ class OrchestratorNodes:
 
         return "success"
     
+    @classmethod
+    def route_after_check(cls, state: FoundryState) -> str:
+        if cls.route_execution(state) == "failed":
+            return "failed"
+        if state["current_stage"] == WorkflowStage.CODING:
+            return "repair"
+        return "success"
+
     def initialize(self, state: FoundryState) -> dict:
 
         FoundryStateValidator.validate(state)
