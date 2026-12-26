@@ -6,3 +6,4 @@ python-dotenv
 z3-solver
 pytest
 hypothesis
+mcp==1.29.0

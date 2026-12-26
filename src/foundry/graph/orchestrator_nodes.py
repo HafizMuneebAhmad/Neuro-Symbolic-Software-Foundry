@@ -4,6 +4,11 @@ from foundry.graph.state import FoundryState
 from foundry.graph.workflow import WorkflowStatus, WorkflowStage
 from foundry.graph.state_validator import FoundryStateValidator
 
+from langgraph.types import interrupt
+
+from foundry.graph.state_transaction import StateTransaction
+from foundry.graph.workflow import StateTransitionManager
+
 
 class OrchestratorNodes:
 
@@ -148,5 +153,50 @@ class OrchestratorNodes:
         self.validate_state(state)
 
         return {}
+    
+    def checkpointed_human_review(self, state: FoundryState) -> dict:
+        self.human_review(state)
+
+        approved = interrupt(
+            {
+                "kind": "human_review",
+                "request_id": str(state["requirement"].request_id),
+            }
+        )
+
+        if type(approved) is not bool:
+            raise ValueError("Human review decision must be True or False")
+
+        if not approved:
+            StateTransitionManager.validate_status_transition(
+                WorkflowStatus.WAITING_FOR_APPROVAL,
+                WorkflowStatus.FAILED,
+            )
+            updates = {
+                "human_approved": False,
+                "workflow_status": WorkflowStatus.FAILED.value,
+                "errors": ["Human review rejected the build."],
+            }
+        else:
+            StateTransitionManager.validate_status_transition(
+                WorkflowStatus.WAITING_FOR_APPROVAL,
+                WorkflowStatus.RUNNING,
+            )
+            StateTransitionManager.validate_stage_transition(
+                WorkflowStage.HUMAN_REVIEW,
+                WorkflowStage.COMPLETED,
+            )
+            StateTransitionManager.validate_status_transition(
+                WorkflowStatus.RUNNING,
+                WorkflowStatus.COMPLETED,
+            )
+            updates = {
+                "human_approved": True,
+                "current_stage": WorkflowStage.COMPLETED.value,
+                "workflow_status": WorkflowStatus.COMPLETED.value,
+            }
+
+        updated = StateTransaction.apply(state, updates)
+        return self.calculate_updates(state, updated)
     
     

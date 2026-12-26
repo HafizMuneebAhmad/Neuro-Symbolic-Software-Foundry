@@ -7,6 +7,8 @@ from foundry.graph.state import FoundryState
 from foundry.graph.workflow import WorkflowStage
 from foundry.sandbox.execution_service import SandboxExecutionService
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
+
 
 class FoundryWorkflowGraph:
     def __init__(
@@ -17,8 +19,14 @@ class FoundryWorkflowGraph:
         self.nodes = OrchestratorNodes(orchestrator)
         self._sandbox_node = SandboxExecutionNode(sandbox_service)
 
-    def build(self):
+    def build(self, *, checkpointer: BaseCheckpointSaver | None = None):    
         graph = StateGraph(FoundryState)
+
+        review_node = (
+            self.nodes.checkpointed_human_review
+            if checkpointer is not None
+            else self.nodes.human_review
+        )
 
         stages = [
             (WorkflowStage.INITIALIZATION.value, self.nodes.initialize),
@@ -31,9 +39,8 @@ class FoundryWorkflowGraph:
             (WorkflowStage.VERIFICATION.value, self.nodes.run_verification),
             (WorkflowStage.SECURITY_AUDIT.value, self.nodes.run_security_audit),
             ("sandbox_execution", self._sandbox_node.run),
-            (WorkflowStage.HUMAN_REVIEW.value, self.nodes.human_review),
+            (WorkflowStage.HUMAN_REVIEW.value, review_node),
         ]
-
         for name, node in stages:
             graph.add_node(name, node)
 
@@ -49,4 +56,4 @@ class FoundryWorkflowGraph:
 
         graph.add_edge(stages[-1][0], END)
 
-        return graph.compile()
+        return graph.compile(checkpointer=checkpointer)

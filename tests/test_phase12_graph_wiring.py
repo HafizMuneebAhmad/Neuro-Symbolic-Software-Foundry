@@ -241,3 +241,146 @@ def test_repair_loop_stops(budget, original, revision, stop_reason):
     assert repairs[0].status == "completed"
     assert coder.with_structured_output.return_value.ainvoke.await_count == 2
     sandbox.run.assert_not_called()    
+    
+def test_memory_repair_and_checkpoint_resume_e2e(tmp_path):
+    from uuid import uuid4
+
+    from langchain_core.embeddings import Embeddings
+
+    from foundry.memory.agent_context import AgentMemoryContext
+    from foundry.memory.checkpoint_identity import WorkflowCheckpointIdentity
+    from foundry.memory.project_memory import ProjectMemory
+    from foundry.memory.retriever import FailurePatternRetriever
+    from foundry.schemas.failure_pattern import FailurePattern
+
+    requirement = RequirementInput(
+        description="Implement an integer increment module.",
+        acceptance_criteria=["Return the input plus one."],
+    )
+    request_id = requirement.request_id
+    project = ProjectMemory(tmp_path, uuid4())
+
+    embeddings = Mock(spec=Embeddings)
+    embeddings.embed_documents.return_value = [[1.0, 0.0]]
+    embeddings.embed_query.return_value = [1.0, 0.0]
+
+    def open_vectors():
+        return project.vectors(
+            embeddings,
+            embedding_space="e2e-model-v1",
+            dimensions=2,
+        )
+
+    pattern = FailurePattern(
+        request_id=request_id,
+        stage="verification",
+        summary="Increment returned the original input.",
+        resolution="Return x + 1.",
+        source_record_ids=(uuid4(),),
+    )
+    open_vectors().save(pattern)
+
+    architect = model({
+        "project_name": "Arithmetic",
+        "project_description": "A library for integer arithmetic.",
+        "entrypoints": ["arithmetic"],
+        "modules": [{
+            "name": "arithmetic",
+            "purpose": "Increment an integer.",
+            "files": ["arithmetic.py", "helpers.py"],
+            "public_interfaces": ["increment"],
+        }],
+    })
+    specifier = model({
+        "constraints": [{
+            "constraint_id": "increment_post",
+            "description": "Result must exceed the input by one.",
+            "expression": "(= result (+ x 1))",
+            "constraint_type": "postcondition",
+            "variables": ["x", "result"],
+        }]
+    })
+    coder = model(draft("return x"), draft("return x + 1"))
+    coder_calls = coder.with_structured_output.return_value.ainvoke
+
+    def make_runner(saver, sandbox):
+        registry = AgentRegistry()
+        context = AgentMemoryContext(FailurePatternRetriever(open_vectors()))
+
+        for agent in (
+            ArchitectAgent(architect),
+            FormalSpecifierAgent(specifier),
+            CoderAgent(coder, memory_context=context),
+            VerifierAgent(),
+        ):
+            registry.register(agent)
+
+        config = OrchestratorConfig(default_policy=ExecutionPolicy(max_retries=0))
+        orchestrator = FoundryOrchestrator(
+            registry,
+            config,
+            repair_policy=RepairAttemptPolicy(max_repair_attempts=1),
+        )
+        return FoundryWorkflowRunner(orchestrator, sandbox, checkpointer=saver)
+
+    async def exercise():
+        thread = WorkflowCheckpointIdentity.thread_config(request_id)
+
+        interrupted_sandbox = Mock()
+        interrupted_sandbox.run.side_effect = RuntimeError("Simulated worker stop")
+
+        async with project.checkpointer() as saver:
+            runner = make_runner(saver, interrupted_sandbox)
+
+            with pytest.raises(RuntimeError, match="Simulated worker stop"):
+                await runner.run(requirement)
+
+            snapshot = await runner.graph.aget_state(thread)
+            assert snapshot.next == ("sandbox_execution",)
+            task_ids = set(snapshot.values["tasks"])
+            report_ids = set(snapshot.values["verification_reports"])
+            assert len(report_ids) == 2
+
+        assert coder_calls.await_count == 2
+        repair_prompt = json.loads(coder_calls.await_args_list[1].args[0][-1].content)
+
+        assert repair_prompt["repair_context"]["attempt"]["attempt_number"] == 1
+        assert repair_prompt["relevant_memory"] == [{
+            "pattern_id": str(pattern.pattern_id),
+            "stage": "verification",
+            "summary": pattern.summary,
+            "resolution": pattern.resolution,
+        }]
+
+        recovered_sandbox = Mock()
+        recovered_sandbox.run.side_effect = passed_checks
+
+        async with project.checkpointer() as saver:
+            runner = make_runner(saver, recovered_sandbox)
+            waiting = await runner.resume(request_id)
+
+            assert waiting["workflow_status"] == "waiting_for_approval"
+            assert waiting["human_approved"] is None
+            assert set(waiting["tasks"]) == task_ids
+            assert set(waiting["verification_reports"]) == report_ids
+
+            paused = await runner.graph.aget_state(thread)
+            assert paused.next == ("human_review",)
+            assert len(paused.interrupts) == 1
+
+        async with project.checkpointer() as saver:
+            runner = make_runner(saver, recovered_sandbox)
+            final = await runner.submit_review(request_id, approved=True)
+
+            assert final["current_stage"] == "completed"
+            assert final["workflow_status"] == "completed"
+            assert final["human_approved"] is True
+            assert len(final["sandbox_reports"]) == 1
+            assert await runner.resume(request_id) == final
+
+        interrupted_sandbox.run.assert_called_once()
+        recovered_sandbox.run.assert_called_once()
+        assert coder_calls.await_count == 2
+        assert open_vectors().load(request_id) == [(pattern, (1.0, 0.0))]
+
+    asyncio.run(exercise())    
