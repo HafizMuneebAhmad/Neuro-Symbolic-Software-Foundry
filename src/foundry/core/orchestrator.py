@@ -79,6 +79,12 @@ from foundry.graph.verification_route import VerificationRouter
 from foundry.schemas.repair_loop import RepairFeedback
 from foundry.schemas.verification_property import VerificationPlan
 
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from mcp.types import CallToolResult
+
+    from foundry.mcp.client import FoundryMCPClient
 
 class FoundryOrchestrator:
 
@@ -87,6 +93,7 @@ class FoundryOrchestrator:
         registry: AgentRegistry,
         config: OrchestratorConfig | None = None,
         *,
+        mcp_client: "FoundryMCPClient | None" = None,
         repair_policy: RepairAttemptPolicy | None = None
     ):
 
@@ -96,12 +103,27 @@ class FoundryOrchestrator:
         self.config = (
             config or OrchestratorConfigFactory.create_default()
         )
-
+        
         self.executor = TaskExecutor(registry, self.config)
 
         self.router = AgentRouter(registry)
 
         self.state_manager = FoundryStateManager()
+        
+        self._mcp_client = mcp_client
+        
+    _MCP_TOOLS = frozenset(
+        {
+            "read_file",
+            "write_file",
+            "git_head",
+            "git_tracked_files",
+            "z3_verify",
+            "run_sandbox",
+            "scan_security",
+            "search_memory",
+        }
+    )    
 
     def initialize(
         self,
@@ -657,3 +679,16 @@ class FoundryOrchestrator:
             )
         except (ValueError, TypeError, KeyError) as exc:
             return self.fail_workflow(state, f"Cannot schedule repair: {exc}")
+        
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> "CallToolResult":
+        if name not in self._MCP_TOOLS:
+            raise ValueError(f"Unknown Foundry MCP tool: {name}")
+
+        if self._mcp_client is None:
+            raise RuntimeError("FoundryOrchestrator requires a connected MCP client.")
+
+        return await self._mcp_client.call_tool(name, arguments)    
