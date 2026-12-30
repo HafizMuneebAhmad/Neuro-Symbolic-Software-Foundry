@@ -35,12 +35,29 @@ class CoderAgent(BaseAgent):
     - Implement only the assigned module.
     - Generate exactly the files declared in the module.
     - Preserve declared public interfaces.
+    - For declared function signatures, preserve the name, parameters,
+      type annotations, and return annotation exactly.
+    - Do not add input bounds or reject valid inputs unless the requirement
+      or formal preconditions explicitly require it.
+    - For declared pytest files, write tests covering the acceptance criteria
+      and representative edge cases.
+    - Generated Python files must pass Ruff and mypy, including Ruff-formatted
+      import groups and appropriate type annotations.
+    - In test files, separate third-party and project imports with a blank
+      line, for example: "import pytest", blank line, then
+      "from doubler import double_number".
     - Follow the target programming language.
     - Respect architecture dependencies.
     - Use the supplied dependency artifacts.
     - Satisfy applicable formal constraints.
     - Do not modify other modules.
     - Do not invent undeclared dependencies.
+    - For functions bound to integer formal constraints, use the verifier's
+      supported subset: integer arithmetic, comparisons, boolean conditions,
+      local assignments, if/else, conditional expressions, return, and abs(int).
+      Avoid loops, comprehensions, arbitrary function calls, and mutation in
+      these functions. Input guards may raise ValueError with a literal message
+      only when the formal preconditions exclude that entire exception path.
     - Return complete file contents without Markdown code fences.
 
     Return only structured code artifacts.

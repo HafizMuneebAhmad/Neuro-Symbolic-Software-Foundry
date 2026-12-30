@@ -1,6 +1,7 @@
 import ast
 
 from collections.abc import Iterable
+from pathlib import PurePosixPath
 
 from foundry.agents.security_rule import (
     SecurityRule,
@@ -52,12 +53,27 @@ class ImportPolicyRule(SecurityRule):
 
         self.project_modules = frozenset(project_modules)
 
-    def is_allowed(self, module: str) -> bool:
+    def is_allowed(
+        self,
+        module: str,
+        *,
+        file_path: str | None = None
+    ) -> bool:
         root = module.split(".", 1)[0]
+        path = PurePosixPath(file_path) if file_path is not None else None
+        is_test_file = (
+            path is not None
+            and path.suffix.lower() == ".py"
+            and (
+                "tests" in path.parts
+                or path.name.startswith("test_")
+            )
+        )
 
         return (
             root in self.allowed_modules
             or root in self.project_modules
+            or (root == "pytest" and is_test_file)
         )
 
     def analyze(
@@ -71,7 +87,10 @@ class ImportPolicyRule(SecurityRule):
 
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    if not self.is_allowed(alias.name):
+                    if not self.is_allowed(
+                        alias.name,
+                        file_path=context.file_path
+                    ):
                         findings.append(
                             self.create_finding(
                                 context=context,
@@ -89,7 +108,10 @@ class ImportPolicyRule(SecurityRule):
                 elif not node.module:
                     message = "Invalid import source."
 
-                elif not self.is_allowed(node.module):
+                elif not self.is_allowed(
+                    node.module,
+                    file_path=context.file_path
+                ):
                     message = f"Unauthorized import: {node.module}"
 
                 elif any(alias.name == "*" for alias in node.names):

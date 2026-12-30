@@ -39,6 +39,21 @@ def test_compile_expression():
     assert solver.check() == z3.unsat
 
 
+def test_compile_negative_integer_literal():
+    constraint = create_constraint(
+        "(>= balance -1000000)",
+        ["balance"]
+    )
+
+    expression = ConstraintCompiler.compile(constraint)
+
+    solver = z3.Solver()
+    solver.add(expression)
+    solver.add(z3.Int("balance") == -1000000)
+
+    assert solver.check() == z3.sat
+
+
 def test_compound_expression():
     constraint = create_constraint(
         "(and (> amount 0) (<= amount balance))",

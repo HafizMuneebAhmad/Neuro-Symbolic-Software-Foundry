@@ -155,6 +155,19 @@ class ConcreteEvaluator:
 
                 continue
 
+            if isinstance(statement, ast.Raise):
+                exception = statement.exc
+                if (
+                    isinstance(exception, ast.Call)
+                    and isinstance(exception.func, ast.Name)
+                    and exception.func.id == 'ValueError'
+                    and len(exception.args) <= 1
+                    and not exception.keywords
+                    and all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) for arg in exception.args)
+                ):
+                    raise ConcreteEvaluationError('Generated function raised ValueError for this input.')
+                raise ConcreteEvaluationError('Unsupported exception statement.')
+
             if isinstance(statement, ast.Pass):
                 continue
 
@@ -194,6 +207,17 @@ class ConcreteEvaluator:
                 )
 
             return environment[expression.id]
+
+        if (
+            isinstance(expression, ast.Call)
+            and isinstance(expression.func, ast.Name)
+            and expression.func.id == 'abs'
+            and 'abs' not in environment
+            and len(expression.args) == 1
+            and not expression.keywords
+        ):
+            value = self.require_integer(self.evaluate_expression(expression.args[0], environment))
+            return abs(value)
 
         if isinstance(expression, ast.BinOp):
 

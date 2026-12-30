@@ -85,6 +85,29 @@ def test_missing_class_method(module, artifact):
         PythonASTValidator.validate(module, artifact)
 
 
+def test_function_signature_contract(module, artifact):
+    module.public_interfaces = ["double_number(value: int) -> int"]
+    artifact.files[0].content = (
+        "def double_number(value: int) -> int:\n"
+        "    return value * 2\n"
+    )
+
+    assert PythonASTValidator.validate(module, artifact) == {
+        "accounts.py": ["double_number"]
+    }
+
+
+def test_function_signature_must_match_annotations(module, artifact):
+    module.public_interfaces = ["double_number(value: int) -> int"]
+    artifact.files[0].content = (
+        "def double_number(value):\n"
+        "    return value * 2\n"
+    )
+
+    with pytest.raises(ValueError, match="Missing public interfaces"):
+        PythonASTValidator.validate(module, artifact)
+
+
 def test_async_interfaces():
     tree = PythonASTValidator.parse_source(
         "async def process():\n    pass\n"

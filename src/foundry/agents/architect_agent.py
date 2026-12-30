@@ -29,10 +29,17 @@ class ArchitectAgent(BaseAgent):
     - Follow all requirements and acceptance criteria.
     - Maintain separation of concerns.
     - Define explicit public interfaces.
+    - The formal verifier uses QF_LIA and supports pure integer functions.
+      For unspecified numeric types, declare int parameters and int returns.
+      Do not introduce float interfaces for an integer-verifiable request.
+      Explicit float requirements exceed the current verifier capability.
     - Minimize coupling between modules.
     - Avoid circular dependencies.
     - Dependencies must reference declared modules.
-    - Entrypoints must reference declared modules.
+    - Entrypoints must be exact module names, never file paths. For example,
+      module "doubler" with file "doubler.py" uses entrypoints ["doubler"].
+    - For Python modules, declare a pytest file for each module in its files,
+      such as tests/test_<module_name>.py, so sandbox pytest has tests to run.
     - Do not generate implementation code.
     - Return only the structured architecture.
     """
@@ -69,6 +76,14 @@ class ArchitectAgent(BaseAgent):
         architecture = ArchitectureSchema.model_validate(response)
 
         ArchitectureSemanticValidator.validate(architecture)
+        if requirement.target_language.strip().lower() == 'python':
+            from foundry.agents.python_ast_validator import PythonASTValidator
+            from foundry.agents.symbolic_translator import SymbolicTranslator
+            for module in architecture.modules:
+                for interface in module.public_interfaces:
+                    declared = PythonASTValidator.parse_declared_signature(interface)
+                    if declared is not None:
+                        SymbolicTranslator.validate_signature(declared[1])
 
         execution_layers = (
             ArchitectureDependencyAnalyzer.get_execution_layers(

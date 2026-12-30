@@ -5,10 +5,10 @@ from foundry.agents.import_policy_rule import ImportPolicyRule
 from foundry.agents.security_rule import SecurityRuleContext
 
 
-def scan(source: str):
+def scan(source: str, file_path: str = "src/main.py"):
     context = SecurityRuleContext(
         artifact_id=uuid4(),
-        file_path="src/main.py",
+        file_path=file_path,
         source_code=source,
         tree=ast.parse(source),
     )
@@ -52,3 +52,18 @@ from core.utils import calculate
     )
 
     assert findings == []
+
+
+def test_allow_pytest_only_in_test_files():
+    test_findings = scan(
+        "import pytest",
+        file_path="tests/test_core.py",
+    )
+    application_findings = scan(
+        "import pytest",
+        file_path="src/core.py",
+    )
+
+    assert test_findings == []
+    assert len(application_findings) == 1
+    assert application_findings[0].rule_id == "SEC004"

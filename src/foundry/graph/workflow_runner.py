@@ -114,3 +114,17 @@ class FoundryWorkflowRunner:
         state = cast(FoundryState, final.values)
         FoundryStateValidator.validate(state)
         return state
+
+    async def retry_failed(self, request_id: UUID, *, stage: str) -> FoundryState:
+        if self._checkpointer is None:
+            raise ValueError('Retry requires persistent checkpoints')
+        from foundry.graph.failed_recovery import recovery_points
+        points = await recovery_points(self.graph, request_id)
+        if stage not in points:
+            raise ValueError('No eligible checkpoint for this stage. Rejected reviews cannot be retried.')
+        config = dict(points[stage])
+        config['recursion_limit'] = self._recursion_limit
+        result = await self.graph.ainvoke(None, config=config, durability='sync')
+        state = cast(FoundryState, result)
+        FoundryStateValidator.validate(state)
+        return state

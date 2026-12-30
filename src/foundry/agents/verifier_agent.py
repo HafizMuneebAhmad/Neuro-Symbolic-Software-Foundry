@@ -8,6 +8,7 @@ from foundry.agents.base_agent import BaseAgent
 from foundry.agents.code_artifact_collector import CodeArtifactCollector
 from foundry.agents.code_file_validator import CodeFileValidator
 from foundry.agents.coder_output_validator import CoderOutputValidator
+from foundry.agents.python_ast_validator import PythonASTValidator
 from foundry.agents.verification_plan_factory import VerificationPlanFactory
 
 from foundry.agents.proof_obligation_builder import (
@@ -297,10 +298,12 @@ class VerifierAgent(BaseAgent):
                     "Unknown verification target module."
                 )
 
-            if (
-                prop.target.function_name
-                not in module.public_interfaces
-            ):
+            public_interface_names = {
+                PythonASTValidator.declared_interface_name(interface)
+                for interface in module.public_interfaces
+            }
+
+            if prop.target.function_name not in public_interface_names:
                 raise ValueError(
                     "Verification target is not a public interface."
                 )
@@ -432,6 +435,18 @@ class VerifierAgent(BaseAgent):
             testing.status
             == PropertyTestingStatus.COUNTEREXAMPLE
         ):
+
+            if testing.actual_result is None:
+                outcome['counterexample'] = {
+                    'specification_id': str(obligation.specification_id),
+                    'plan_id': str(obligation.plan_id),
+                    'property_id': str(obligation.property_id),
+                    'constraint_id': obligation.constraint_id,
+                    'inputs': testing.counterexample,
+                    'actual_result': None,
+                    'execution_error': 'Generated function raised for an allowed input.',
+                }
+                return outcome
 
             if (
                 testing.counterexample is None

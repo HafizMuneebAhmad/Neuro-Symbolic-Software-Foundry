@@ -66,6 +66,30 @@ def calculate(value):
     assert findings == []
 
 
+def test_allow_project_imports_and_pytest_in_generated_tests():
+    artifact = ModuleCodeArtifact(
+        task_id=uuid4(),
+        module_name="core",
+        files=[
+            GeneratedFile(
+                file_path="core.py",
+                content="def calculate(value: int) -> int:\n    return value\n",
+            ),
+            GeneratedFile(
+                file_path="tests/test_core.py",
+                content=(
+                    "import pytest\n"
+                    "from core import calculate\n"
+                ),
+            ),
+        ],
+    )
+
+    _, findings = SecurityScanningEngine().scan([artifact])
+
+    assert findings == []
+
+
 def test_rule_failure_stops_scan():
     artifact = create_artifact("value = 10")
     engine = SecurityScanningEngine()

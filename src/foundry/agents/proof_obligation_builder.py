@@ -121,7 +121,7 @@ class ProofObligationBuilder:
         }
 
         symbolic_cache: dict[
-            tuple[str, str, str],
+            tuple[str, str, str, tuple[str, ...]],
             SymbolicFunction
         ] = {}
 
@@ -135,13 +135,14 @@ class ProofObligationBuilder:
                 file_ownership
             )
 
-            target_key = prop.target.identity()
+            target_key = (*prop.target.identity(), tuple(sorted(prop.precondition_ids)))
 
             if target_key not in symbolic_cache:
                 symbolic_cache[target_key] = (
                     self.translator.translate(
                         source,
-                        prop.target
+                        prop.target,
+                        assumptions=z3.And(*[compiled_constraints[key] for key in prop.precondition_ids]),
                     )
                 )
 

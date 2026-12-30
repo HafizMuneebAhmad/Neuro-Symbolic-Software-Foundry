@@ -6,6 +6,7 @@ from foundry.core.config import OrchestratorConfig
 from foundry.core.scheduler import TaskScheduler
 from foundry.core.router import AgentRouter
 from foundry.core.retry import RetryManager
+from foundry.core.infrastructure_errors import InfrastructureUnavailable, is_infrastructure_error
 
 from foundry.graph.state import FoundryState
 from foundry.graph.state_manager import FoundryStateManager
@@ -80,14 +81,12 @@ class TaskExecutor:
             return result
 
         except TimeoutError:
-
-            return self.create_failure_result(
-                task,
-                "Agent execution timed out",
-                started
-            )
+            raise InfrastructureUnavailable('Agent timed out. Resume from the saved checkpoint.') from None
 
         except Exception as exc:
+
+            if is_infrastructure_error(exc):
+                raise InfrastructureUnavailable('Agent infrastructure is unavailable. Resume from the saved checkpoint.') from None
 
             return self.create_failure_result(
                 task,
@@ -162,8 +161,13 @@ class TaskExecutor:
             *[
                 self.execute_with_retry(task)
                 for task in running_tasks
-            ]
+            ],
+            return_exceptions=True,
         )
+
+        for execution in executions:
+            if isinstance(execution, BaseException):
+                raise execution
 
         updates = []
 

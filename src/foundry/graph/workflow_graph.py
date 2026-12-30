@@ -17,7 +17,7 @@ class FoundryWorkflowGraph:
         sandbox_service: SandboxExecutionService,
     ) -> None:
         self.nodes = OrchestratorNodes(orchestrator)
-        self._sandbox_node = SandboxExecutionNode(sandbox_service)
+        self._sandbox_node = SandboxExecutionNode(sandbox_service, orchestrator)
 
     def build(self, *, checkpointer: BaseCheckpointSaver | None = None):    
         graph = StateGraph(FoundryState)
@@ -49,7 +49,7 @@ class FoundryWorkflowGraph:
         for (source, _), (target, _) in zip(stages, stages[1:]):
             routes = {"success": target, "failed": END}
             selector = self.nodes.route_execution
-            if source in (WorkflowStage.VERIFICATION.value, WorkflowStage.SECURITY_AUDIT.value):
+            if source in (WorkflowStage.VERIFICATION.value, WorkflowStage.SECURITY_AUDIT.value, 'sandbox_execution'):
                 routes["repair"] = WorkflowStage.CODING.value
                 selector = self.nodes.route_after_check
             graph.add_conditional_edges(source, selector, routes)

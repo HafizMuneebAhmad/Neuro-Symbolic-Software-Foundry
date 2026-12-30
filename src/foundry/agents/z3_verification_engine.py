@@ -57,7 +57,7 @@ class Z3VerificationEngine:
         self.timeout_ms = timeout_ms
 
     def create_solver(self) -> z3.Solver:
-        solver = z3.SolverFor("QF_LIA")
+        solver = z3.Solver()
 
         solver.set(
             timeout=self.timeout_ms

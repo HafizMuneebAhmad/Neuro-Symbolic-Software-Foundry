@@ -186,6 +186,59 @@ def test_plan_factory(agent):
 
 
 @pytest.mark.asyncio
+async def test_signature_interface_proves_unbounded_double(agent):
+    task = make_task(
+        source=(
+            "def double_number(value: int) -> int:\n"
+            "    return value * 2\n"
+        ),
+        interfaces=["double_number(value: int) -> int"]
+    )
+    specification = FormalSpecification.model_validate(
+        task.input_data["formal_specification"]
+    )
+    specification.constraints = [
+        FormalConstraint(
+            constraint_id="POST_DOUBLE",
+            description="The result is twice the input value.",
+            expression="(= result (* 2 value))",
+            constraint_type=ConstraintType.POSTCONDITION,
+            variables=["result", "value"]
+        )
+    ]
+    task.input_data["formal_specification"] = specification.model_dump(
+        mode="json"
+    )
+
+    result = await agent.execute(task)
+
+    report = get_report(result)
+    target = result.output_data["verification_plan"]["properties"][0]["target"]
+
+    assert target["function_name"] == "double_number"
+    assert report.status == VerificationStatus.PROVEN
+
+
+@pytest.mark.asyncio
+async def test_duplicate_signature_targets_remain_ambiguous(agent):
+    task = make_task(
+        source=(
+            "def calculate(x: int) -> int:\n"
+            "    return x + 1\n\n"
+            "def calculate(x: int) -> int:\n"
+            "    return x + 2\n"
+        ),
+        interfaces=["calculate(x: int) -> int"]
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Exactly one top-level function"
+    ):
+        await agent.execute(task)
+
+
+@pytest.mark.asyncio
 async def test_proven_implementation(agent):
 
     task = make_task()

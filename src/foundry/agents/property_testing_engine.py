@@ -106,10 +106,10 @@ class PropertyTestingEngine:
 
             valid_inputs.add(identity)
 
-            actual_result = self.evaluator.evaluate(
-                function,
-                inputs
-            )
+            try:
+                actual_result = self.evaluator.evaluate(function, inputs)
+            except Exception:
+                return (PropertyTestingStatus.COUNTEREXAMPLE, None, None)
 
             symbolic_result = self.evaluate_symbolic_result(
                 obligation,
@@ -191,6 +191,18 @@ class PropertyTestingEngine:
         if status is None:
             raise RuntimeError(
                 "Counterexample could not be reproduced."
+            )
+
+        if actual_result is None:
+            return PropertyTestingResult(
+                specification_id=obligation.specification_id,
+                plan_id=obligation.plan_id,
+                property_id=obligation.property_id,
+                constraint_id=obligation.constraint_id,
+                status=PropertyTestingStatus.COUNTEREXAMPLE,
+                tested_examples=len(tested_inputs),
+                valid_examples=len(valid_inputs),
+                counterexample=counterexample,
             )
 
         return PropertyTestingResult(

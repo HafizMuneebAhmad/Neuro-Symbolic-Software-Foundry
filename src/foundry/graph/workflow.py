@@ -50,6 +50,7 @@ class StateTransitionManager:
         },
 
         WorkflowStage.HUMAN_REVIEW: {
+            WorkflowStage.CODING,
             WorkflowStage.COMPLETED
         },
 

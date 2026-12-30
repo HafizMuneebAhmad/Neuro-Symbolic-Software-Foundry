@@ -606,15 +606,8 @@ def test_unsupported_symbolic_code(
         "    return x * x\n"
     )
 
-    with pytest.raises(
-        SymbolicTranslationError,
-        match="Nonlinear multiplication"
-    ):
-        builder.build(
-            specification,
-            plan,
-            artifacts
-        )
+    obligation, = builder.build(specification, plan, artifacts)
+    assert str(obligation.symbolic_function.result) == 'x*x'
 
 
 def test_unbound_constraint_variable(builder):

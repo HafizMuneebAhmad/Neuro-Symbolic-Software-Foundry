@@ -140,12 +140,9 @@ def test_execution_timeout():
     task = create_task()
     task.status = TaskStatus.RUNNING
 
-    result = asyncio.run(
-        executor.execute_task(task)
-    )
-
-    assert result.status == AgentResultStatus.FAILURE
-    assert "timed out" in result.error_message
+    from foundry.core.infrastructure_errors import InfrastructureUnavailable
+    with pytest.raises(InfrastructureUnavailable, match='timed out'):
+        asyncio.run(executor.execute_task(task))
 
 
 def test_parallel_batch():

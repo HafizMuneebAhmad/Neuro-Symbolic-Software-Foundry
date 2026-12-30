@@ -1,6 +1,7 @@
 import ast
 
 from foundry.agents.code_file_validator import CodeFileValidator
+from foundry.agents.python_ast_validator import PythonASTValidator
 from foundry.agents.symbolic_translator import SymbolicTranslator
 
 from foundry.schemas.architecture import ArchitectureSchema
@@ -81,7 +82,23 @@ class VerificationPlanFactory:
                 "An explicit verification plan is required."
             )
 
-        module_name, function_name = interfaces[0]
+        module_name, public_interface = interfaces[0]
+        declared = PythonASTValidator.parse_declared_signature(
+            public_interface
+        )
+
+        if declared is None:
+            function_name = public_interface
+            expected_signature = None
+        else:
+            name_parts, expected_signature = declared
+
+            if len(name_parts) != 1:
+                raise ValueError(
+                    "Verification target must be a top-level function."
+                )
+
+            function_name = name_parts[0]
 
         translator = SymbolicTranslator()
 
@@ -111,18 +128,7 @@ class VerificationPlanFactory:
                         isinstance(node, ast.FunctionDef)
                         and node.name == function_name
                     ):
-                        candidates.append(
-                            VerificationTarget(
-                                module_name=module_name,
-                                file_path=path,
-                                function_name=function_name,
-                                parameters=(
-                                    translator.validate_signature(
-                                        node
-                                    )
-                                )
-                            )
-                        )
+                        candidates.append((path, node))
 
         if len(candidates) != 1:
             raise ValueError(
@@ -130,4 +136,22 @@ class VerificationPlanFactory:
                 "must match the verification target."
             )
 
-        return candidates[0]
+        path, function = candidates[0]
+
+        if (
+            expected_signature is not None
+            and not PythonASTValidator.signatures_match(
+                expected_signature,
+                function
+            )
+        ):
+            raise ValueError(
+                "Verification target signature does not match its public interface."
+            )
+
+        return VerificationTarget(
+            module_name=module_name,
+            file_path=path,
+            function_name=function_name,
+            parameters=translator.validate_signature(function)
+        )

@@ -156,16 +156,10 @@ def test_execution_timeout(requirement):
         timeout=0.01
     )
 
-    state = asyncio.run(
-        orchestrator.run_architecture(
-            orchestrator.initialize(requirement)
-        )
-    )
-
-    result = next(iter(state["agent_results"].values()))
-
+    from foundry.core.infrastructure_errors import InfrastructureUnavailable
+    state = orchestrator.initialize(requirement)
+    with pytest.raises(InfrastructureUnavailable, match='timed out'):
+        asyncio.run(orchestrator.run_architecture(state))
     assert invoke.await_count == 1
-    assert result.status == AgentResultStatus.FAILURE
-    assert result.error_message == "Agent execution timed out"
-    assert state["workflow_status"] == WorkflowStatus.FAILED
+    assert state["workflow_status"] == WorkflowStatus.RUNNING
     assert state["architecture"] is None

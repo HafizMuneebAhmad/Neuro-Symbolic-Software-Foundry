@@ -51,7 +51,7 @@ class ConstraintCompiler:
             elif token in cls.ALLOWED_OPERATORS:
                 pass
 
-            elif re.fullmatch(r"0|[1-9][0-9]*", token):
+            elif re.fullmatch(r"-?(?:0|[1-9][0-9]*)", token):
                 pass
 
             else:

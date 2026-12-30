@@ -50,7 +50,19 @@ class SecurityScanningEngine:
     ) -> tuple[int, list[SecurityFinding]]:
 
         contexts = ASTCodeAnalyzer.analyze_all(artifacts)
-        rules = self.registry.get_all()
+        project_modules = {
+            artifact.module_name
+            for artifact in artifacts
+        }
+        rules = tuple(
+            ImportPolicyRule(
+                allowed_modules=rule.allowed_modules,
+                project_modules=rule.project_modules | project_modules,
+            )
+            if isinstance(rule, ImportPolicyRule)
+            else rule
+            for rule in self.registry.get_all()
+        )
 
         findings: list[SecurityFinding] = []
 

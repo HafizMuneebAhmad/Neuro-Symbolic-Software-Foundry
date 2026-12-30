@@ -57,6 +57,13 @@ def test_linear_arithmetic(translator):
     )
 
 
+def test_integer_multiplication(translator):
+    function = translator.translate('def calculate(x, y):\n    return x * y\n', make_target())
+    x = function.parameters['x']
+    y = function.parameters['y']
+    assert_equivalent(function.result, x * y)
+
+
 def test_local_assignments(translator):
     source = """
     def calculate(x, y):
@@ -342,12 +349,11 @@ def test_constant_multiplication(translator):
 @pytest.mark.parametrize(
     "expression",
     [
-        "x * y",
         "x / y",
         "x // y",
         "x % y",
         "x ** 2",
-        "abs(x)",
+        "round(x)",
         "unknown + x",
         "[x, y]",
         "x.value",

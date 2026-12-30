@@ -38,7 +38,9 @@ class SymbolicTranslator:
     def translate(
         self,
         source: str,
-        target: VerificationTarget
+        target: VerificationTarget,
+        *,
+        assumptions: z3.BoolRef | None = None,
     ) -> SymbolicFunction:
 
         tree = self.parse_source(source)
@@ -64,7 +66,9 @@ class SymbolicTranslator:
         result = self.translate_block(
             function.body,
             dict(parameters),
-            remaining_steps
+            remaining_steps,
+            assumptions=assumptions,
+            path_condition=z3.BoolVal(True),
         )
 
         return SymbolicFunction(
@@ -116,6 +120,12 @@ class SymbolicTranslator:
                 )
 
             functions[node.name] = node
+
+        if 'abs' in functions and any(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == 'abs' for node in ast.walk(tree)
+        ):
+            raise SymbolicTranslationError('Shadowed abs calls are unsupported.')
 
         if function_name not in functions:
             raise SymbolicTranslationError(
@@ -205,7 +215,10 @@ class SymbolicTranslator:
         self,
         statements: list[ast.stmt],
         environment: dict[str, z3.ExprRef],
-        remaining_steps: list[int]
+        remaining_steps: list[int],
+        *,
+        assumptions: z3.BoolRef | None = None,
+        path_condition: z3.BoolRef | None = None,
     ) -> z3.ArithRef:
 
         environment = dict(environment)
@@ -265,13 +278,17 @@ class SymbolicTranslator:
                 true_result = self.translate_block(
                     statement.body + remaining,
                     dict(environment),
-                    remaining_steps
+                    remaining_steps,
+                    assumptions=assumptions,
+                    path_condition=z3.And(path_condition if path_condition is not None else z3.BoolVal(True), condition),
                 )
 
                 false_result = self.translate_block(
                     statement.orelse + remaining,
                     dict(environment),
-                    remaining_steps
+                    remaining_steps,
+                    assumptions=assumptions,
+                    path_condition=z3.And(path_condition if path_condition is not None else z3.BoolVal(True), z3.Not(condition)),
                 )
 
                 return z3.If(
@@ -279,6 +296,26 @@ class SymbolicTranslator:
                     true_result,
                     false_result
                 )
+
+            if isinstance(statement, ast.Raise):
+                # Model only literal ValueError guards. Never execute exception constructors.
+                exception = statement.exc
+                if (
+                    assumptions is not None and statement.cause is None
+                    and isinstance(exception, ast.Call)
+                    and isinstance(exception.func, ast.Name)
+                    and exception.func.id == 'ValueError'
+                    and not exception.keywords
+                    and len(exception.args) <= 1
+                    and all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) for arg in exception.args)
+                ):
+                    solver = z3.SolverFor('QF_LIA')
+                    solver.set(timeout=1000)
+                    solver.add(assumptions, path_condition if path_condition is not None else z3.BoolVal(True))
+                    if solver.check() == z3.unsat:
+                        # This value is irrelevant outside the supported input domain.
+                        return z3.IntVal(0)
+                raise SymbolicTranslationError('Unsupported reachable exception under the verification preconditions.')
 
             if isinstance(statement, ast.Pass):
                 continue
@@ -321,6 +358,17 @@ class SymbolicTranslator:
                 )
 
             return environment[expression.id]
+
+        if (
+            isinstance(expression, ast.Call)
+            and isinstance(expression.func, ast.Name)
+            and expression.func.id == 'abs'
+            and 'abs' not in environment
+            and len(expression.args) == 1
+            and not expression.keywords
+        ):
+            value = self.require_integer(self.translate_expression(expression.args[0], environment))
+            return z3.If(value >= 0, value, -value)
 
         if isinstance(expression, ast.BinOp):
             return self.translate_binary(
@@ -410,18 +458,6 @@ class SymbolicTranslator:
             return left - right
 
         if isinstance(operator, ast.Mult):
-
-            left = z3.simplify(left)
-            right = z3.simplify(right)
-
-            if not (
-                z3.is_int_value(left)
-                or z3.is_int_value(right)
-            ):
-                raise SymbolicTranslationError(
-                    "Nonlinear multiplication is unsupported."
-                )
-
             return left * right
 
         raise SymbolicTranslationError(

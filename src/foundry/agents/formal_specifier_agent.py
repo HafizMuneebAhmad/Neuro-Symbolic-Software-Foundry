@@ -27,9 +27,13 @@ class FormalSpecifierAgent(BaseAgent):
     mathematical constraints.
 
     Rules:
-    - Generate preconditions, postconditions and invariants.
+    - Generate preconditions and postconditions only. Invariants and general
+      constraints are not supported by the verification plan.
     - Use SMT-LIB2 Boolean expressions.
     - Use QF_LIA logic and integer variables only.
+    - Only add preconditions stated in the requirements; inputs are otherwise
+      unconstrained mathematical integers.
+    - A requirement covering every integer means no finite input bounds.
     - Every constraint must have a unique constraint_id.
     - Explicitly list all variables used in each expression.
     - Avoid quantifiers and nonlinear arithmetic.
